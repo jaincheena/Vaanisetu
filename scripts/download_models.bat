@@ -16,7 +16,6 @@ echo   - Coqui XTTS v2 Voice Cloning (Optional)
 echo ========================================
 echo.
 
-set HF_TOKEN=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
 set HUGGING_FACE_HUB_TOKEN=%HF_TOKEN%
 
 echo [1/4] Downloading Whisper...

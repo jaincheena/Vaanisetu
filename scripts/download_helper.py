@@ -37,10 +37,11 @@ except (ImportError, ModuleNotFoundError):
 
 MODELS_DIR = Path(r"C:\VaaniSetu\models")
 
-
 def get_token():
-    return os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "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"
-
+    return (
+        os.environ.get("HF_TOKEN")
+        or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    )
 
 def download_whisper():
     try:
@@ -76,6 +77,11 @@ def download_indictrans(model_id: str, save_dir_name: str):
         save_path.mkdir(parents=True, exist_ok=True)
 
         token = get_token()
+
+        print("=" * 50)
+        print("TOKEN:", token)
+        print("MODEL:", model_id)
+        print("=" * 50)
 
         snapshot_download(
             repo_id=model_id,

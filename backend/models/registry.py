@@ -600,19 +600,32 @@ class ModelRegistry:
             "tts":       self._tts_loaded,
         }
 
+   
     def get_indic_pair(self, source_lang: str):
-        """Return (tokenizer, model) for correct direction."""
-        if source_lang == "English":
-            return self.en_indic_tokenizer, self.en_indic_model
+      """Return (tokenizer, model) for the correct direction."""
 
-        if not self._indic_en_loaded:
+       # English → Indic
+      if source_lang == "English":
+        if not self._en_indic_loaded or self.en_indic_model is None:
             with self._load_lock:
-                if not self._indic_en_loaded:
-                    logger.info("Reverse Bridge selected — loading indic→en now")
-                    self._load_indic_en()
+                if not self._en_indic_loaded or self.en_indic_model is None:
+                    logger.info(
+                        "English Bridge selected — loading en→indic now"
+                    )
+                    self._load_en_indic()
+
+        return self.en_indic_tokenizer, self.en_indic_model
+
+       # Indic → English
+        if not self._indic_en_loaded or self.indic_en_model is None:
+         with self._load_lock:
+            if not self._indic_en_loaded or self.indic_en_model is None:
+                logger.info(
+                    "Reverse Bridge selected — loading indic→en now"
+                )
+                self._load_indic_en()
 
         return self.indic_en_tokenizer, self.indic_en_model
-
 
 # Global singleton instance
 registry = ModelRegistry()

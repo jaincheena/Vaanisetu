@@ -884,8 +884,8 @@ export default function Upload() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
               <ConfidenceBadge
-                level={result.confidence_level || 'green'}
-                score={result.avg_confidence || 0.91}
+                level={result.confidence_level}
+                score={result.avg_confidence}
               />
               <span className={`badge ${result.distribution_clearance === 'cleared' ? 'green' : 'amber'}`} style={{ padding: '4px 10px' }}>
                 {result.distribution_clearance === 'cleared' ? '✓ Distribution Cleared' : '⚠️ Pending Review'}

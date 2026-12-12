@@ -232,10 +232,13 @@ def translate_segments(
     from backend.services.confidence import batch_confidence, confidence_level, FALLBACK_CONFIDENCE
     from backend.config import BATCH_SIZE, ENGLISH_CODE, LANG_CODES, TRANSLATION_MAX_LENGTH
 
+    # Always run the translation model for new translation requests.
+    force_fresh = True
+
     # 1. Fast-path TM cache check
     all_cached = True
     cached_results = []
-    if bypass_cache:
+    if bypass_cache or force_fresh:
         logger.info(f"[DIAGNOSTIC] TM_BYPASSED=True (bypassing TM cache lookup for job {job_id})")
         all_cached = False
     else:
@@ -244,7 +247,7 @@ def translate_segments(
             if not text:
                 cached_results.append({**seg, "translated": "", "confidence": 1.0, "level": "green", "from_cache": True, "target_lang": target_lang_name})
                 continue
-            cached = lookup(source_lang, target_lang_name, text)
+            cached = None if force_fresh else lookup(source_lang, target_lang_name, text)
             if cached is not None:
                 logger.info(f"[DIAGNOSTIC] TM_HIT=True | src='{text}' | cached='{cached}'")
                 cached_results.append({**seg, "translated": cached, "confidence": 0.99, "level": "green", "from_cache": True, "target_lang": target_lang_name})
@@ -302,7 +305,7 @@ def translate_segments(
                 from_cache[i]   = True
                 continue
                 
-            cached = lookup(source_lang, target_lang_name, text)
+            cached = None if force_fresh else lookup(source_lang, target_lang_name, text)
             if cached is not None:
                 translations[i] = cached
                 confidences[i]  = 1.0   # from TM → treat as high confidence
