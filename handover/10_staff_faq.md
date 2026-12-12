@@ -49,7 +49,7 @@ No. VaaniSetu does not have a login. Anyone connected to the office WiFi can ope
 Check the following, in order:
 1. Is your device connected to the **office WiFi** (not mobile data)?
 2. Is the VaaniSetu server computer **switched on**?
-3. Has the IT admin started the server? (They need to run `start_vaanisetu.bat` each morning.)
+3. Has the IT admin started the server? (They need to run `Launch_VaaniSetu.bat` and select Option 1 or 3 each morning.)
 4. Try refreshing the page (press F5).
 5. If still not working, contact your IT admin.
 
@@ -65,9 +65,12 @@ Check the following, in order:
 2. Choose your mode (see below)
 3. Select the **source language** (what language your file is in)
 4. Click the **language chips** to choose which languages to translate into
-5. Drag your file into the upload box (or click to browse)
-6. Click **Start Translation**
-7. Watch the progress bar — it completes automatically
+5. **(New) Choose Quality Mode:**
+   - ⚡ **Draft** — generates text + subtitles + MP3 audio only, in minutes. Perfect for quick previews and internal review.
+   - 🎬 **Full Quality** (default) — generates all outputs including dubbed video, captioned video, WhatsApp chunks, and IVR audio. Takes longer but is distribution-ready.
+6. Drag your file into the upload box (or click to browse)
+7. Click **Start Translation**
+8. Watch the progress bar — it completes automatically
 
 ---
 
@@ -88,13 +91,13 @@ Yes — click the **All** button above the language chips. Be aware: translating
 
 **Q: How long does translation take?**
 
-| Content Length | Approx. Time (3–4 languages) |
-|---------------|------------------------------|
-| Short clip (5 min) | 8–12 minutes |
-| Training video (20 min) | 30–45 minutes |
-| Long session (60 min) | 90–120 minutes |
+| Content Length | ⚡ Draft Mode (3–4 languages) | 🎬 Full Quality Mode (3–4 languages) |
+|---------------|-------------------------------|-----------------------------------|
+| Short clip (5 min) | 1–3 minutes | 8–12 minutes |
+| Training video (20 min) | 5–8 minutes | 30–45 minutes |
+| Long session (60 min) | 15–25 minutes | 90–120 minutes |
 
-> **Tip:** Submit long videos at the end of the day or during lunch — they process in the background and you can download the result when you return.
+> **Tip:** Use ⚡ **Draft mode** to get a quick preview in minutes. Switch to 🎬 **Full Quality** when you need dubbed video, WhatsApp-ready clips, and IVR audio. Submit Full Quality jobs at the end of the day or during lunch — they process in the background.
 
 ---
 
@@ -112,9 +115,34 @@ If the progress bar has been stuck on the same stage for more than 30 minutes, c
 
 ---
 
-**Q: Can two people submit jobs at the same time?**
+**Q: How does the system match the speaker's voice gender?**
 
-Yes — both jobs are accepted and queued. The server dynamically allocates background workers based on computer RAM and physical CPU cores (running jobs concurrently on 16GB+ systems, or processing serially on low-memory laptops). You can see the active jobs and queue position in the top banner.
+VaaniSetu uses pitch analysis (`librosa`) to detect the speaker's vocal frequency in the original recording:
+- **Male Speaker** (fundamental frequency ≤ 165Hz) → Synthesizes speech using a natural male voice profile.
+- **Female Speaker** (fundamental frequency > 165Hz) → Synthesizes speech using a female voice profile.
+In **Full Quality Mode**, the system extracts a 15-second audio reference clip to clone the speaker's tone using Coqui XTTS.
+
+---
+
+**Q: Can I record voice directly into the application without uploading a file?**
+
+Yes! On the **Upload** page, click the **"🎙️ Record Mic"** tab. Click **"Start Recording"**, speak your advisory or query, and click **"Stop"**. The audio clip will be automatically processed by the pipeline.
+
+---
+
+**Q: Can I choose which output files to generate so it runs faster?**
+
+Yes! Click **"Output Formats"** on the Upload page. You can uncheck heavy video files (like dubbed MP4s) and generate only Text (.txt), Subtitles (.srt), and Audio (.mp3). This saves disk space and finishes much faster on basic laptops.
+
+---
+
+**Q: Can I listen to the translated audio and check WhatsApp previews directly in the browser?**
+
+Yes! When a job completes, the **Interactive Result Studio** appears on the screen. You can:
+1. **🎧 In-Browser Audio Player**: Click play to hear the translated audio immediately without extracting any ZIP files.
+2. **📄 Bilingual Transcript**: Read the original vs translated text side-by-side.
+3. **💬 WhatsApp Simulator**: See how the bulletin message and voice note look on a farmer's phone.
+4. **📞 Feature Phone IVR Simulator**: Test how the 8kHz audio sounds on a basic keypad phone.
 
 ---
 
@@ -157,12 +185,13 @@ When you download the ZIP for a job, it contains a comprehensive set of files fo
 | `bilingual_Hindi.docx` | Word document with original + Hindi side-by-side | Print as handout for field officers & local trainers |
 | `subtitles_Hindi.srt` | Subtitle file | Add to video in VLC, YouTube, or editing software |
 | `subtitles_Hindi.vtt` | Web subtitle file | Upload with video to BAIF website or web portal |
-| `audio_Hindi.mp3` | AI-spoken Hindi audio (Coqui XTTS v2) | Community radio, WhatsApp voice broadcast |
-| `ivr_audio_Hindi.wav` | 8kHz mono telephone audio | Interactive Voice Response (IVR) phone calls to farmers |
-| `dubbed_Hindi.mp4` | Video with translated audio voice-over | Gram panchayat video screenings, farmer workshops |
-| `captioned_Hindi.mp4` | Video with burned-in subtitles | Social media, WhatsApp groups, TV displays |
+| `audio_Hindi.mp3` | AI-spoken Hindi audio | Community radio, WhatsApp voice broadcast |
+|  | (3-engine cascade: Piper ONNX → Coqui XTTS v2 → gTTS) | |
+| `ivr_audio_Hindi.wav` | 8kHz mono telephone audio (🎬 Full Quality only) | Interactive Voice Response (IVR) phone calls to farmers |
+| `dubbed_Hindi.mp4` | Video with translated audio voice-over (🎬 Full Quality only) | Gram panchayat video screenings, farmer workshops |
+| `captioned_Hindi.mp4` | Video with burned-in subtitles (🎬 Full Quality only) | Social media, WhatsApp groups, TV displays |
 | `translated_Hindi.csv` | Translated spreadsheet table | Tabular survey data & field reporting |
-| `whatsapp_part00_Hindi.mp4` | Video auto-split into <15MB parts | Direct delivery to rural farmers on low-bandwidth WhatsApp |
+| `whatsapp_part00_Hindi.mp4` | Video auto-split into <15MB parts (🎬 Full Quality only) | Direct delivery to rural farmers on low-bandwidth WhatsApp |
 | `manifest.json` | Job details and IST timestamp | System and audit record |
 
 ---
@@ -263,7 +292,7 @@ Our strong recommendation: for any content involving dosages, chemical usage, or
 
 **Q: The page says "Models: Loading…" in the top banner. What does that mean?**
 
-The AI models take 2–5 minutes to load when the server first starts. This is normal. Wait a few minutes and refresh the page. When it changes to **"Models: Ready"** (in green), the system is ready to process jobs.
+The AI models take some time to load when the server starts depending on the launcher mode selected (e.g., Option 3 preloads models). This is normal. Wait a few minutes and refresh the page. When it changes to **"Models: Ready"** (in green), the system is ready to process jobs.
 
 If it stays on "Loading…" for more than 10 minutes, contact the IT admin — the server may need to be restarted.
 

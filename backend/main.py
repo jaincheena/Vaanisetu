@@ -51,11 +51,16 @@ async def lifespan(app: FastAPI):
     fits, msg = preflight()
     (logger.info if fits else logger.warning)(msg)
 
-    # Load models in a thread-pool executor to avoid blocking event loop
-    await loop.run_in_executor(None, registry.load_all)
+    async def _init_models_in_background():
+        try:
+            logger.info("Initializing AI models in background thread...")
+            await loop.run_in_executor(None, registry.load_all)
+            await loop.run_in_executor(None, init_pools)
+            logger.info("AI model registry and replica pools ready ✓")
+        except Exception as e:
+            logger.warning(f"Model initialization background note: {e}")
 
-    # Build replica pools from whatever RAM is left once the models are in
-    await loop.run_in_executor(None, init_pools)
+    asyncio.create_task(_init_models_in_background())
 
     # Start the RAM-sized pool of job workers
     await start_workers()
@@ -91,10 +96,33 @@ app.include_router(impact.router)
 app.include_router(glossary.router)
 app.include_router(health.router)
 
+from fastapi.responses import FileResponse
+from fastapi import HTTPException
+
+@app.get("/api/docs/html")
+async def get_documentation_html():
+    """Serve the complete offline interactive platform documentation manual."""
+    doc_path = Path(__file__).parent.parent / "handover" / "vaanisetu_documentation.html"
+    if doc_path.exists():
+        return FileResponse(str(doc_path), media_type="text/html")
+    raise HTTPException(404, "Documentation file not found")
+
 # Serve React build — must be after API routes
 if FRONTEND_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(FRONTEND_DIST), html=True), name="frontend")
-    logger.info(f"Serving frontend from {FRONTEND_DIST}")
+    # 1. Mount assets folder for bundled JS/CSS
+    assets_dir = FRONTEND_DIST / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    # 2. SPA catch-all route handler for client-side paths (/upload, /history, /review, /training, etc.)
+    @app.get("/{full_path:path}")
+    async def serve_spa(full_path: str):
+        target = FRONTEND_DIST / full_path
+        if full_path and target.exists() and target.is_file():
+            return FileResponse(target)
+        return FileResponse(FRONTEND_DIST / "index.html")
+
+    logger.info(f"Serving frontend SPA from {FRONTEND_DIST}")
 else:
     logger.warning(f"Frontend dist not found at {FRONTEND_DIST} — run: npm run build")
 

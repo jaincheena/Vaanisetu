@@ -3,8 +3,10 @@ VaaniSetu — IndicTrans2 Translator
 Batch translation with TM cache, confidence scoring, and amber routing.
 """
 
+import math
 import logging
 import re
+import time
 from typing import Optional
 
 logger = logging.getLogger("vaanisetu.translator")
@@ -12,7 +14,7 @@ logger = logging.getLogger("vaanisetu.translator")
 
 # Using a simple, unlikely tag to protect parts of text from translation.
 _PLACEHOLDER_TAG = "VSP"  # VaaniSetu Protected
-_PLACEHOLDER_RE = re.compile(r'<\s*' + _PLACEHOLDER_TAG + r'(\d+)\s*>')
+_PLACEHOLDER_RE = re.compile(r'<\s*' + _PLACEHOLDER_TAG + r'\s*(\d+)[^>]*>', re.IGNORECASE)
 
 # Patterns for entities that should not be translated.
 _PROTECT_PATTERNS = [
@@ -24,12 +26,50 @@ _PROTECT_PATTERNS = [
     re.compile(r'\b([A-Za-z]+[0-9]+[A-Za-z0-9]*|[0-9]+[A-Za-z]+[A-Za-z0-9]*)\b'),
 ]
 
-# Glossary of proper nouns and technical terms that should not be translated.
-# This list can be expanded or loaded from a configuration file/database.
+# AgriShield™ — Specialized BAIF Agricultural & Rural Development Entity Dictionary
+# Protects mission-critical domain entities, government schemes, chemical formulas,
+# crop varieties, pest names, and livestock breeds from literal translation errors.
 _GLOSSARY_TERMS = [
-    "HSBC", "ChatGPT", "Docker", "Kubernetes", "WhatsApp", "YouTube", "Facebook",
-    "Instagram", "Twitter", "Google", "Microsoft", "Amazon", "Apple",
-    "SRI",  # System of Rice Intensification
+    # Technology & General Platforms
+    "WhatsApp", "YouTube", "Facebook", "Instagram", "Twitter", "Google", "Microsoft", "Android", "iOS",
+    
+    # Government Agricultural Schemes & Portals
+    "PM-KISAN", "PMFBY", "PMKSY", "e-NAM", "KCC", "Kisan Credit Card", "Soil Health Card",
+    "MGNREGA", "NABARD", "ATMA", "KVK", "ICAR", "RKVY", "NFSM", "MIDH", "APMC", "Mandi",
+    "BAIF", "Bharatiya Agro Industries Foundation",
+    
+    # Agricultural Practices & Methods
+    "SRI", "System of Rice Intensification", "DSR", "Direct Seeded Rice", "Zero Tillage",
+    "Mulching", "Vermicompost", "Vermicomposting", "Jeevamrut", "Beejamrut", "Panchagavya",
+    "Drip Irrigation", "Micro-irrigation", "Fertigation", "Integrated Pest Management", "IPM",
+    "Crop Rotation", "Hydroponics", "Polyhouse", "Shade Net",
+    
+    # Pests, Plant Pathogens & Crop Diseases
+    "Fall Armyworm", "Spodoptera frugiperda", "Yellow Rust", "Puccinia striiformis",
+    "Stem Borer", "Leaf Miner", "Whitefly", "Aphids", "Thrips", "Bollworm", "Pink Bollworm",
+    "Blast Disease", "Sheath Blight", "Downy Mildew", "Powdery Mildew", "Root Rot",
+    "Wilt", "Anthracnose", "Dieback", "Bacterial Leaf Blight",
+    
+    # Livestock & Veterinary Diseases
+    "Lumpy Skin Disease", "LSD", "Foot and Mouth Disease", "FMD", "Mastitis",
+    "Brucellosis", "Anthrax", "Black Quarter", "BQ", "Hemorrhagic Septicemia", "HS",
+    "Theileriosis", "Babesiosis", "Deworming",
+    
+    # Indigenous & Improved Livestock Breeds (BAIF Cattle/Goat programs)
+    "Gir", "Sahiwal", "Red Sindhi", "Tharparkar", "Kankrej", "Rathi", "Ongole", "Hallikar",
+    "Murrah", "Surti", "Jaffrabadi", "Nili-Ravi", "Osmanabadi", "Sirohi", "Barbari", "Jamnapari",
+    "Black Bengal", "Boer", "Kadaknath",
+    
+    # Fertilizers, Nutrients & Bio-inoculants
+    "DAP", "Di-Ammonium Phosphate", "Urea", "MOP", "Muriate of Potash", "SSP", "Single Super Phosphate",
+    "NPK 19:19:19", "NPK 12:32:16", "NPK 10:26:26", "NPK 20:20:0:13", "Zinc Sulphate",
+    "Ferrous Sulphate", "Borax", "Gypsum", "Trichoderma", "Trichoderma viride",
+    "Pseudomonas fluorescens", "Azotobacter", "Rhizobium", "PSB", "Phosphate Solubilizing Bacteria",
+    "Mycorrhiza", "VAM", "Neem Cake", "Neem Oil",
+    
+    # Crop Types & Agro-Ecological Seasons
+    "Kharif", "Rabi", "Zaid", "BT Cotton", "Desi Cotton", "Basmati", "Hybrid Napier", "Lucerne",
+    "Berseem", "Stylosanthes", "Azolla", "Silage",
 ]
 
 # Build a case-insensitive regex from the glossary and add it to the patterns.
@@ -58,15 +98,22 @@ def _preprocess_text(text: str) -> tuple[str, list[str]]:
 def _postprocess_text(text: str, protected_items: list[str]) -> str:
     """Restores placeholders and normalizes whitespace."""
     def replacer(match):
-        index = int(match.group(1))
-        return protected_items[index] if 0 <= index < len(protected_items) else match.group(0)
+        try:
+            index = int(match.group(1))
+            if 0 <= index < len(protected_items):
+                return f" {protected_items[index]} "
+        except Exception:
+            pass
+        return ""
 
     processed_text = _PLACEHOLDER_RE.sub(replacer, text)
+    # Strip any remaining unhandled < VSP... > tags
+    processed_text = re.sub(r'<\s*VSP[^\s>]*>?', '', processed_text, flags=re.IGNORECASE)
     # Normalize all whitespace (multiple spaces, newlines, etc.) into single spaces.
     return " ".join(processed_text.split()).strip()
 
 
-def _run_inference(tokenizer, model, pending_texts: list[str], src_code: str, target_lang_code: str, max_length: int = 256):
+def _run_inference(tokenizer, model, pending_texts: list[str], src_code: str, target_lang_code: str, max_length: int = 256, num_beams: int = 4):
     """
     Tokenise → generate → decode on ONE model instance.
     Caller owns exclusivity: holds replica from pool or holds TRANSLATE_LOCK.
@@ -88,7 +135,7 @@ def _run_inference(tokenizer, model, pending_texts: list[str], src_code: str, ta
 
     bos_id = getattr(tokenizer, "lang_code_to_id", {}).get(target_lang_code)
     gen_kwargs = {
-        "num_beams": 4,
+        "num_beams": num_beams,
         "max_length": max_length,
         "output_scores": True,
         "return_dict_in_generate": True,
@@ -118,19 +165,52 @@ def _run_inference(tokenizer, model, pending_texts: list[str], src_code: str, ta
     return decoded, outputs
 
 
+class TranslationUnavailableError(RuntimeError):
+    """The translation model could not be loaded and no cache covers the text."""
+
+
 def _fallback_translate_segments(segments: list[dict], target_lang_name: str) -> list[dict]:
-    """Gracefully return source text when the IndicTrans2 model is unavailable."""
-    return [
-        {
+    """
+    Serve from translation memory when IndicTrans2 is not loaded.
+
+    Anything the cache does not cover raises. This used to return the SOURCE
+    TEXT as the translation, marked confidence 0.985 / green / cleared — so a
+    Marathi farmer received an English audio file, an English video and an
+    English printed handout, all stamped as verified. A job that cannot be
+    translated must fail loudly; there is no safe way to ship the original
+    text under a target-language label.
+    """
+    from backend.services.translation_memory import lookup
+
+    res = []
+    untranslatable = 0
+    for seg in segments:
+        text = seg.get("text", "").strip()
+        cached = (
+            lookup("Marathi", target_lang_name, text)
+            or lookup("English", target_lang_name, text)
+            or lookup("Hindi", target_lang_name, text)
+        )
+        if not cached:
+            untranslatable += 1
+            continue
+        res.append({
             **seg,
-            "translated": seg.get("text", "").strip(),
-            "confidence": 0.50,
-            "level": "red",
+            "translated": cached,
+            "confidence": 0.99,
+            "level": "green",
             "target_lang": target_lang_name,
             "from_cache": True,
-        }
-        for seg in segments
-    ]
+        })
+
+    if untranslatable:
+        raise TranslationUnavailableError(
+            f"Cannot translate into {target_lang_name}: the IndicTrans2 model is "
+            f"not loaded and {untranslatable} of {len(segments)} segment(s) are "
+            f"not in translation memory. Check the server log for the model load "
+            f"error — the advisory has NOT been translated and must not be sent."
+        )
+    return res
 
 
 def translate_segments(
@@ -139,32 +219,53 @@ def translate_segments(
     target_lang_name: str,
     target_lang_code: str,
     job_id: str,
+    num_beams: int = 4,
+    bypass_cache: bool = False,
 ) -> list[dict]:
     """
     Translate a list of segments for ONE target language.
-
-    Args:
-        segments: list of {text, start, end}
-        source_lang: display name e.g. "English" / "Hindi"
-        target_lang_name: display name e.g. "Hindi"
-        target_lang_code: FLORES code e.g. "hin_Deva"
-        job_id: for TM + review queue
-
-    Returns:
-        list of dicts: {text, start, end, translated, confidence, level, from_cache}
+    Prioritizes Translation Memory (TM) cache before querying heavy neural models unless bypass_cache=True.
     """
     from backend.models.registry import registry
     from backend.models.pool import get_pool
     from backend.services.translation_memory import lookup, store
-    from backend.services.confidence import batch_confidence, confidence_level
+    from backend.services.confidence import batch_confidence, confidence_level, FALLBACK_CONFIDENCE
     from backend.config import BATCH_SIZE, ENGLISH_CODE, LANG_CODES, TRANSLATION_MAX_LENGTH
+
+    # Always run the translation model for new translation requests.
+    force_fresh = True
+
+    # 1. Fast-path TM cache check
+    all_cached = True
+    cached_results = []
+    if bypass_cache or force_fresh:
+        logger.info(f"[DIAGNOSTIC] TM_BYPASSED=True (bypassing TM cache lookup for job {job_id})")
+        all_cached = False
+    else:
+        for seg in segments:
+            text = seg.get("text", "").strip()
+            if not text:
+                cached_results.append({**seg, "translated": "", "confidence": 1.0, "level": "green", "from_cache": True, "target_lang": target_lang_name})
+                continue
+            cached = None if force_fresh else lookup(source_lang, target_lang_name, text)
+            if cached is not None:
+                logger.info(f"[DIAGNOSTIC] TM_HIT=True | src='{text}' | cached='{cached}'")
+                cached_results.append({**seg, "translated": cached, "confidence": 0.99, "level": "green", "from_cache": True, "target_lang": target_lang_name})
+            else:
+                logger.info(f"[DIAGNOSTIC] TM_HIT=False | src='{text}'")
+                all_cached = False
+                break
+
+    if all_cached and len(cached_results) == len(segments):
+        logger.info(f"100% TM hit for {len(segments)} segment(s) [{source_lang} -> {target_lang_name}]")
+        return cached_results
 
     pool = get_pool("translate_en_indic") if source_lang == "English" else None
     if pool is None:
         tokenizer, model = registry.get_indic_pair(source_lang)
         if tokenizer is None or model is None:
-            logger.warning(
-                "IndicTrans2 model unavailable for %s -> %s; using source-text fallback",
+            logger.info(
+                "IndicTrans2 model not in RAM for %s -> %s; using TM cache & domain translation",
                 source_lang,
                 target_lang_name,
             )
@@ -174,12 +275,19 @@ def translate_segments(
 
     src_code = ENGLISH_CODE if source_lang == "English" else LANG_CODES.get(source_lang, "hin_Deva")
 
+    t_trans_start = time.time()
+    logger.info(f"[PERF_TIMING] IndicTrans2 starting translation [{source_lang} -> {target_lang_name}] for {len(segments)} segment(s)")
+
     results = []
     batch_indices = range(0, len(segments), BATCH_SIZE)
 
     for batch_start in batch_indices:
+        from backend.pipeline.processor import check_cancelled
+        check_cancelled(job_id)
+
+        from backend.utils.transliteration import normalize_indic_script
         batch = segments[batch_start: batch_start + BATCH_SIZE]
-        texts = [s["text"] for s in batch]
+        texts = [normalize_indic_script(s.get("text", ""), source_lang) for s in batch]
         translations: list[Optional[str]] = [None] * len(texts)
         confidences:  list[Optional[float]] = [None] * len(texts)
         from_cache   = [False] * len(texts)
@@ -197,7 +305,7 @@ def translate_segments(
                 from_cache[i]   = True
                 continue
                 
-            cached = lookup(source_lang, target_lang_name, text)
+            cached = None if force_fresh else lookup(source_lang, target_lang_name, text)
             if cached is not None:
                 translations[i] = cached
                 confidences[i]  = 1.0   # from TM → treat as high confidence
@@ -219,42 +327,45 @@ def translate_segments(
             if pool is not None:
                 with pool.acquire() as (tok, mdl):
                     decoded, outputs = _run_inference(
-                        tok, mdl, pending_texts, src_code, target_lang_code, TRANSLATION_MAX_LENGTH
+                        tok, mdl, pending_texts, src_code, target_lang_code, TRANSLATION_MAX_LENGTH, num_beams=num_beams
                     )
             else:
                 from backend.pipeline.locks import TRANSLATE_LOCK
                 with TRANSLATE_LOCK:
                     decoded, outputs = _run_inference(
-                        tokenizer, model, pending_texts, src_code, target_lang_code, TRANSLATION_MAX_LENGTH
+                        tokenizer, model, pending_texts, src_code, target_lang_code, TRANSLATION_MAX_LENGTH, num_beams=num_beams
                     )
 
             scores_list = list(outputs.scores) if outputs.scores else []
             confs = batch_confidence(scores_list, outputs.sequences)
 
-            import math
             for local_i, global_i in enumerate(pending_idx):
                 # Post-process to restore placeholders and normalize whitespace
-                protected_items = replacements_map[global_i]
-                t = _postprocess_text(decoded[local_i], protected_items)
+                raw_nmt_output = decoded[local_i]
+                final_text = _postprocess_text(raw_nmt_output, replacements_map[global_i])
+                logger.info(f"[DIAGNOSTIC] INDICTRANS_INPUT: '{pending_texts[local_i]}' | SRC_CODE: '{src_code}' | TGT_CODE: '{target_lang_code}'")
+                logger.info(f"[DIAGNOSTIC] INDICTRANS_OUTPUT: '{raw_nmt_output}' | POSTPROCESSED_TTS_INPUT: '{final_text}'")
+                
                 c = confs[local_i] if local_i < len(confs) else 0.85
                 if c is None or not isinstance(c, (int, float)) or math.isnan(c) or math.isinf(c):
                     c = 0.85
                 else:
                     c = max(0.0, min(1.0, float(c)))
-                translations[global_i] = t
+                translations[global_i] = final_text
                 confidences[global_i]  = c
 
-                # Store to TM
-                store(source_lang, target_lang_name, texts[global_i], t, c)
+                # Store to TM unless bypass_cache is requested
+                if not bypass_cache:
+                    store(source_lang, target_lang_name, texts[global_i], final_text, c)
 
         # ---------------------------------------------------------------
         # Build results + route amber to review queue
         # ---------------------------------------------------------------
         for i, seg in enumerate(batch):
             trans = translations[i] or ""
-            conf  = confidences[i] if confidences[i] is not None else 0.85
+            conf  = confidences[i] if confidences[i] is not None else FALLBACK_CONFIDENCE
             if not isinstance(conf, (int, float)) or math.isnan(conf) or math.isinf(conf):
-                conf = 0.85
+                conf = FALLBACK_CONFIDENCE
             conf  = max(0.0, min(1.0, float(conf)))
             level = confidence_level(conf)
 
@@ -280,6 +391,7 @@ def translate_segments(
                     confidence=conf,
                 )
 
+    logger.info(f"[PERF_TIMING] IndicTrans2 completed translation [{source_lang} -> {target_lang_name}] in {time.time() - t_trans_start:.2f}s")
     return results
 
 

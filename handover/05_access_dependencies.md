@@ -15,7 +15,12 @@ VaaniSetu is a web application that runs in your browser. No installation needed
 - Look at the top banner of VaaniSetu — it shows the LAN address
 - Or ask the IT admin: run `ipconfig` in Command Prompt, look for the IPv4 address
 
-**Note on Security:** VaaniSetu operates with JWT Authentication. Default administrative seating is provided out of the box (Username: `admin`, Password: `baif2026`). Non-admin accounts will have read-only or restricted access to specific impact ledgers and translation glossaries.
+**Note on Security:** VaaniSetu operates with JWT Authentication (HS256, 7-day expiry). Default administrative seating is provided out of the box (Username: `admin`, Password: `baif2026`). In offline mode, there is a graceful fallback to local auth. Non-admin accounts will have read-only or restricted access to specific impact ledgers and translation glossaries.
+
+---
+
+## Supported Languages
+VaaniSetu supports **22 official Indian languages** (Hindi, Marathi, Bengali, Telugu, Tamil, Gujarati, Urdu, Kannada, Odia, Malayalam, Punjabi, Assamese, Maithili, Sanskrit, Konkani, Sindhi, Dogri, Kashmiri, Manipuri, Nepali, Bodo, Santhali) + English.
 
 ---
 
@@ -27,7 +32,7 @@ VaaniSetu is a web application that runs in your browser. No installation needed
 | RAM | 16 GB | 32 GB |
 | Storage | 250 GB free | 500 GB SSD |
 | OS | Windows 11 64-bit | Windows 11 64-bit |
-| GPU | Not required | Not required (CPU-only) |
+| GPU | Not required (CPU-optimised INT8) | NVIDIA GPU (any CUDA-capable) — 10-30x speedup if present |
 | Network | 100 Mbps LAN | Gigabit LAN |
 | Internet at runtime | ❌ Not needed | ❌ Not needed |
 
@@ -40,9 +45,11 @@ VaaniSetu is a web application that runs in your browser. No installation needed
 | Python | 3.11+ | Backend runtime | PSF |
 | FastAPI | 0.111+ | REST API framework | MIT |
 | Uvicorn | 0.30+ | ASGI web server | BSD |
-| OpenAI Whisper | latest | Speech-to-text | MIT |
-| IndicTrans2 (AI4Bharat) | dist-200M | Translation | MIT |
-| Coqui TTS | 0.22+ | Text-to-speech | MPL-2.0 |
+| faster-whisper | 1.1+ | Speech-to-text (CTranslate2 INT8 with Silero VAD) | MIT |
+| IndicTrans2 dist-200M | 2.0+ | Translation (INT8 dynamic quantization CPU, float16 CUDA) | MIT |
+| Piper TTS | 2023.11+ | Text-to-speech (ONNX, default, near-realtime) | MIT |
+| Coqui XTTS | 0.27+ | High-quality voice cloning (Full Quality mode) | MPL-2.0 |
+| CTranslate2 | 4.5+ | INT8 inference engine for Whisper & IndicTrans2 | MIT |
 | PyTorch | 2.3+ | ML framework | BSD |
 | Transformers (HuggingFace) | 4.40+ | Model loading | Apache 2.0 |
 | FFmpeg | 6+ | Audio/video extraction | LGPL/GPL |
@@ -71,9 +78,10 @@ netsh advfirewall firewall add rule name="VaaniSetu" dir=in action=allow protoco
 
 | Directory | Size | Contents |
 |-----------|------|---------|
-| `C:\VaaniSetu\models\whisper\` | ~3 GB | Whisper large-v3-turbo |
-| `C:\VaaniSetu\models\indictrans2-en-indic\` | ~1.5 GB | Translation English→Indian |
-| `C:\VaaniSetu\models\indictrans2-indic-en\` | ~1.5 GB | Translation Indian→English |
+| `C:\VaaniSetu\models\whisper\` | ~1.5 GB | Whisper large-v3-turbo |
+| `C:\VaaniSetu\models\indictrans2-en-indic\` | ~0.8 GB | Translation English→Indian |
+| `C:\VaaniSetu\models\indictrans2-indic-en\` | ~0.8 GB | Translation Indian→English |
 | `C:\VaaniSetu\models\coqui_xtts\` | ~2 GB | Text-to-speech (optional) |
+| `C:\VaaniSetu\models\piper\` | ~50–150 MB | Piper TTS ONNX voice models (22 Indic languages) |
 
 > ⚠️ Deleting model files will require re-downloading them. Always have a backup copy on an external drive.

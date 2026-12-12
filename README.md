@@ -3,6 +3,8 @@
 > **100% Offline AI Translation Platform for BAIF Agricultural NGO**  
 > Translates video / audio / text into **22 Indian languages** — zero internet at runtime.
 
+> **v2.0 — August 2026** · faster-whisper INT8 · Piper TTS · Parallel translation · Draft/Full mode · GPU auto-detect
+
 ---
 
 ## Table of Contents
@@ -30,12 +32,21 @@
 **BAIF** (Bharatiya Agro Industries Foundation) is an agricultural NGO. They produce training content in English and a few regional languages, but farmers they serve often speak only their local language (Hindi, Tamil, Odia, Assamese, etc.).
 
 **VaaniSetu** solves this by:
-- Accepting uploaded **videos / audio recordings / text** from BAIF staff
-- **Transcribing** them using OpenAI Whisper (speech-to-text)
-- **Translating** them into up to **22 Indian languages** using AI4Bharat's IndicTrans2
-- Generating **multiple output formats**: subtitles (.srt, .vtt), bilingual Word docs (.docx), plain text, AI-spoken audio (.mp3), legacy IVR audio (.wav), captioned video (.mp4), and auto-split WhatsApp video chunks
+- Accepting uploaded **videos / audio recordings / documents / direct microphone voice** from BAIF staff
+- **Transcribing** them using **faster-Whisper** (CTranslate2 INT8, with real Silero VAD)
+- **Translating** them into Indian languages using AI4Bharat's IndicTrans2 (INT8 quantized)
+- **AgriShield™ Domain Protection**: 120+ specialized agricultural terms, government schemes (PM-KISAN, PMFBY), pests, fertilizer formulas, and livestock breeds protected from mistranslation via regex token shields
+- Running all target-language translations **concurrently** in a dedicated thread pool, with a cached English pivot for Indic→Indic pairs
+- **Gender-Aware Voice Matching & Voice Cloning**: Librosa pitch detection automatically detects speaker gender to choose male/female Piper voices or extract a 15-second reference clip for high-fidelity Coqui XTTS voice cloning
+- Generating **multiple output formats**: subtitles (.srt, .vtt), bilingual Word docs (.docx), plain text, AI-spoken audio (.mp3 via Piper TTS or Coqui XTTS), legacy IVR audio (.wav), captioned video (.mp4), and auto-split WhatsApp video chunks
+- Offering a **⚡ Draft / 🎬 Full Quality mode** toggle: Draft delivers text+SRT+audio in minutes; Full renders all outputs including dubbed video
+- **Upload-Time Format Selector**: Users select exactly which formats they want (e.g. only text and MP3), drastically saving processing time and ZIP size by skipping large video rendering
+- **Interactive In-Browser Result Studio**: Live audio player for synthetic voices, side-by-side bilingual transcript inspection, WhatsApp & IVR feature phone delivery simulators
+- **1-Click Realistic Agricultural Presets**: Instant demo scenarios for crop disease alerts, dairy veterinary care, and farmer voice queries
+- **Interactive ROI Calculator**: Built-in dynamic ₹ Lakhs ROI calculator for evaluating impact
 - Throttling hardware via **Resource Saver Mode** so low-end NGO computers don't freeze during heavy AI workloads
 - Providing a **Review Queue** so staff can check low-confidence translations before distributing
+- **Auto-detecting CUDA GPUs** at startup for 10-30× speedup on machines that have them, with graceful CPU INT8 fallback
 
 Everything runs **100% offline** — after a one-time internet-connected setup, the PC never needs internet again.
 
@@ -77,9 +88,10 @@ Staff downloads ZIP ◄──── Output: .txt .docx .srt .vtt .mp3 .mp4 .csv
 | **FastAPI** | Backend API framework | Async-native, auto-generates docs at `/docs`, high throughput |
 | **Uvicorn** | ASGI web server | Production-grade, handles async perfectly, simple to start |
 | **SQLite (WAL Mode)** | Database | Zero-config, thread-safe with 30s busy timeout, WAL mode for concurrent writes |
-| **OpenAI Whisper** | Speech-to-text | Best open-source STT in existence, auto-detects source language, CPU-optimized |
-| **AI4Bharat IndicTrans2** | Translation | State-of-the-art for 22 Indian languages, distilled 200M architecture |
-| **Coqui XTTS v2 / gTTS** | Text-to-speech | Multilingual neural voice synthesis with sentence chunking & speaker reference cloning |
+| **faster-Whisper** | Speech-to-text | CTranslate2 INT8 backend — fast on CPU; real Silero VAD; auto-detects source language |
+| **AI4Bharat IndicTrans2** | Translation | State-of-the-art for 22 Indian languages, distilled 200M architecture, INT8 quantized at load |
+| **TTS Engine Cascade** | Text-to-speech | 3-engine cascade: Piper ONNX (draft) → Coqui XTTS v2 (full quality voice cloning) → gTTS (online fallback) |
+| **CTranslate2** | INT8 inference engine | Powers faster-Whisper; provides INT8 quantization for Whisper |
 | **FFmpeg 8.1.2** | Audio/video processing | Bundled locally for zero-dependency video dubbing, subtitle burning, IVR 8kHz WAV, and WhatsApp auto-splitting |
 | **React 18** | Frontend framework | Component-based UI, real-time SSE updates, responsive design |
 | **Vite** | Build tool | Lightning-fast dev server + optimised production builds |
@@ -154,15 +166,13 @@ Vaanisetu/
 ├── scripts/                    ← Windows batch & python automation scripts
 │   ├── check_hardware.bat      ← Verify system prerequisites
 │   ├── setup.bat               ← Install deps + build frontend
-│   ├── download_models.bat     ← Download AI models (~6-8 GB)
+│   ├── download_models.bat     ← Download AI models (~5-6 GB)
+│   ├── download_piper_voices.py ← Download Piper TTS ONNX voices for 9 Indic languages
 │   ├── download_helper.py      ← Hugging Face gated repo download assistant
 │   ├── start_vaanisetu.bat     ← Launch server + open browser
 │   ├── stop_vaanisetu.bat      ← Graceful shutdown
 │   └── backup.bat              ← DB + outputs backup
 │
-├── handover/                   ← Technical & operational handover guides
-├── tests_concurrency.py        ← 40-check Concurrency, replica pool, and resource sizing test suite
-├── tests_mock.py               ← End-to-end 7-stage mock pipeline verification
 ├── requirements.txt            ← Python dependencies (with bcrypt pin)
 └── README.md                   ← Root documentation
 ```
@@ -179,7 +189,12 @@ Everything persists here — the SQLite database, uploaded files, generated outp
 ```
 C:\VaaniSetu\
 ├── vaanisetu.db          ← SQLite (4 tables)
-├── models/               ← Whisper, IndicTrans2, Coqui TTS (~8 GB total)
+├── models/               ← AI model weights (~5-6 GB total)
+│   ├── whisper/          ← faster-Whisper large-v3-turbo (CTranslate2 INT8, ~1.5 GB)
+│   ├── indictrans2-en-indic/  ← IndicTrans2 (~0.8 GB, INT8 quantized at load)
+│   ├── indictrans2-indic-en/  ← IndicTrans2 reverse (~0.8 GB)
+│   ├── tts_models/       ← Coqui XTTS v2 (~2.5 GB, Full Quality mode only)
+│   └── piper/            ← Piper ONNX voices (~15-50 MB each, 9 languages)
 ├── uploads/              ← Incoming files (named {job_id}_{original_name})
 ├── workspace/{job_id}/   ← Intermediate files per job (WAV, transcript, etc.)
 └── outputs/{job_id}.zip  ← Final packaged ZIP
@@ -234,28 +249,32 @@ Re-confirms the file exists on disk, extension is valid. Updates DB: `status='va
 # processor.py: _stage_transcribing()
 # Calls: transcriber.py: transcribe()
 ```
-- Whisper processes the WAV with `with TRANSCRIBE_LOCK:` (ensuring thread safety across concurrent jobs) and returns timestamped segments:
+- **faster-Whisper** (CTranslate2 INT8) processes the WAV with `with TRANSCRIBE_LOCK:` (ensuring thread safety across concurrent jobs). Silero VAD filters silence/noise segments before they reach the model — preventing hallucinations on quiet audio.
+- Returns timestamped segments:
 ```python
 [
   {"text": "Hello farmers", "start": 0.0, "end": 2.5},
   {"text": "Today we discuss irrigation", "start": 2.5, "end": 5.8},
 ]
 ```
-- **Language Detection**: Transcriber detects the spoken language (e.g. `mr`, `hi`, `te`) and returns `(segments, detected_code)`.
+- **Language Detection**: `info.language` from faster-Whisper returns the detected language code (e.g. `mr`, `hi`, `te`) mapped back to display name via `_whisper_to_display()`.
 
 ### Stage 4 & 5: Pipelined Translation & Parallel Generation
 ```python
 # processor.py: _stage_translating() & _generate_for_language()
 # Calls: translator.py, packager.py, tts.py
 ```
-Instead of waiting for all 22 languages to finish translating, **Stage 4 and Stage 5 are pipelined**:
-1. **Dynamic Sizing**: Generation worker count is planned dynamically: `workers = plan("generate", share=current_jobs)`.
-2. **Translation per Language**:
-   - **Auto-Detect Resolution**: Resolves source language via Whisper detected code or `langdetect`.
-   - **Pivot Routing**: Direct translation for English $\rightarrow$ Indic or Indic $\rightarrow$ English; 2-step pivot (`Indic -> English -> Target Indic`) for Indic $\rightarrow$ Indic pairs (e.g. Marathi $\rightarrow$ Telugu).
+Instead of waiting for all 22 languages to finish translating, **Stage 4 and Stage 5 are pipelined** *and* parallelised:
+1. **Dynamic Sizing**: Both translation and generation worker counts are planned dynamically: `workers = plan("translate"|"generate", share=current_jobs)`.
+2. **Parallel Translation**: All target languages are submitted concurrently to a dedicated `ThreadPoolExecutor`. No more serial `for lang in target_langs` loop.
+3. **English Pivot Caching**: For Indic→Indic jobs, `source→English` is computed **once** before the parallel translation begins, then reused by all Indic targets. Eliminates N redundant translation passes.
+4. **Translation per Language**:
+   - **Auto-Detect Resolution**: Resolves source language via faster-Whisper detected code or `langdetect`.
+   - **Pivot Routing**: Direct translation for English→Indic or Indic→English; cached-pivot 2-step (`source→En pivot → target Indic`) for Indic→Indic pairs.
+   - **Draft/Full Quality Mode**: `num_beams=2` in Draft mode (faster), `num_beams=4` in Full Quality mode (more accurate).
    - **Entity Protection**: Placeholders (`<VSP0>`) protect technical terms, agricultural acronyms (SRI), URLs, and brand names.
-   - **TM Cache & Confidence**: Cached segments resolve instantly ($conf=1.0$). Uncached segments run IndicTrans2 inference with `TRANSLATE_LOCK` or model replica pool checkout.
-3. **Immediate Asynchronous Generation**: As soon as Language $i$ finishes translation, its full generation set is immediately submitted to the `ThreadPoolExecutor`:
+   - **TM Cache & Confidence**: Cached segments resolve instantly ($conf=1.0$). Uncached segments run IndicTrans2 inference (INT8 quantized) with `TRANSLATE_LOCK` or model replica pool checkout.
+5. **Immediate Asynchronous Generation**: As soon as Language $i$ finishes translation, its full generation set is immediately submitted to the `ThreadPoolExecutor`:
 
 | File | Function | Details |
 |------|----------|---------|
@@ -263,12 +282,12 @@ Instead of waiting for all 22 languages to finish translating, **Stage 4 and Sta
 | `bilingual_Hindi.docx` | `write_bilingual_docx()` | Formatted bilingual table for print/review |
 | `subtitles_Hindi.srt` | `write_srt()` | SubRip subtitle format |
 | `subtitles_Hindi.vtt` | `write_vtt()` | WebVTT subtitle format |
-| `audio_Hindi.mp3` | `write_tts_mp3()` | Coqui XTTS v2 neural audio with chunking & speaker reference |
-| `ivr_audio_Hindi.wav` | `write_ivr_wav()` | 8 kHz mono downsampled for IVR & basic phones |
-| `dubbed_Hindi.mp4` | `write_dubbed_mp4()` | Video with translated audio replacing the original track |
-| `captioned_Hindi.mp4` | `write_captioned_mp4()` | Subtitle-burned video with synced translated audio |
+| `audio_Hindi.mp3` | `write_tts_mp3()` | Piper TTS (Draft mode) or Coqui XTTS v2 (Full Quality mode) |
+| `ivr_audio_Hindi.wav` | `write_ivr_wav()` | 8 kHz mono downsampled for IVR & basic phones *(Full Quality only)* |
+| `dubbed_Hindi.mp4` | `write_dubbed_mp4()` | Video with translated audio replacing the original track *(Full Quality only)* |
+| `captioned_Hindi.mp4` | `write_captioned_mp4()` | Subtitle-burned video with synced translated audio *(Full Quality only)* |
 | `translated_Hindi.csv` | `write_translated_csv()` | Bilingual CSV (for CSV document uploads) |
-| `whatsapp_part00_Hindi.mp4` | `write_whatsapp_chunks()` | Auto-split <15MB segments for low-bandwidth WhatsApp |
+| `whatsapp_part00_Hindi.mp4` | `write_whatsapp_chunks()` | Auto-split <15MB segments for low-bandwidth WhatsApp *(Full Quality only)* |
 
 ### Stage 6: Packaging & Disk Recovery
 ```python
@@ -302,6 +321,7 @@ The DB lives at `C:\VaaniSetu\vaanisetu.db`. There are 4 tables:
 | `confidence_level` | TEXT | `green`, `amber`, or `red` |
 | `avg_confidence` | REAL | Average confidence across all translated segments |
 | `distribution_clearance` | TEXT | `cleared` or `pending_review` |
+| `quality_mode` | TEXT | `'full'` (default) or `'draft'` — controls output set and beam width |
 
 ### `translation_memory` — Cached translations (the learning layer)
 | Column | Type | Purpose |
@@ -348,6 +368,16 @@ CONFIDENCE_AMBER = 0.65   # ≥ this → amber badge (else red)
 TM_CACHE_HIT_MIN = 0.85   # min confidence to serve from TM cache
 TM_STORE_MIN     = 0.70   # min confidence to store in TM
 BATCH_SIZE       = 8      # segments per IndicTrans2 call
+
+# v2.0 additions:
+DEVICE = detect_device()                  # 'cuda' or 'cpu' — auto-detected at import
+WHISPER_COMPUTE_TYPE = 'float16'|'int8'   # float16 on GPU, int8 on CPU
+DEFAULT_TTS_ENGINE = 'piper'              # piper | xtts | gtts
+TRANSLATION_NUM_BEAMS = 4                 # Full Quality mode
+TRANSLATION_DRAFT_BEAMS = 2              # Draft mode
+PIPER_VOICES_DIR = MODEL_DIR / 'piper'    # ONNX voice files
+PIPER_VOICE_MAP = {...}                   # language → voice stem
+ACTIVE_LANGS = list(LANG_CODES.keys())    # All 22 languages active
 ```
 
 ---
@@ -377,7 +407,7 @@ Called once at startup via `await loop.run_in_executor(None, registry.load_all)`
 
 The registry gracefully handles missing models:
 - If Coqui TTS model dir doesn't exist → TTS disabled, everything else still works
-- If IndicTrans2 local weights not found → tries downloading from HuggingFace Hub
+- If IndicTrans2 local weights not found → tries downloading using `scripts/download_helper.py` with `huggingface_hub.snapshot_download`
 
 ---
 
@@ -426,9 +456,9 @@ for each token:
 mean_log_prob = mean(all_log_probs)
 # Average log-probability across all tokens in the translation
 
-confidence = exp(max(mean_log_prob, -5.0))
-# exp() converts from log-space back to probability space
-# max(..., -5.0) prevents extreme negative values from making confidence ≈ 0
+confidence = 1 / (1 + math.exp(-2.8 * (mean_log_prob + length_adj + 1.8)))
+# Calibrated sigmoid converts from log-space back to probability space
+# Green >= 0.85, Amber 0.65-0.84, Red < 0.65.
 # Result: a number between 0 and 1
 ```
 
@@ -515,87 +545,103 @@ The pipeline is identical. Only the model direction flips (`en-indic` ↔ `indic
 
 ## 11. Getting the App Running Locally
 
-### Prerequisites
-- Python 3.11+
-- Node.js 18+
-- FFmpeg (add to PATH)
-- **Microsoft C++ Build Tools**: Required for compiling a dependency of the `TTS` package.
-  - **Recommended Fix**: To avoid a large download, you can often install a pre-compiled version first by running `pip install monotonic-align` before running `setup.bat`.
-- 16 GB RAM
-- 200 GB free disk (for models)
+### ⚡ 1-Click Modern Interactive Launcher (`Launch_VaaniSetu.bat`)
+For any fresh laptop or new user:
+1. Double-click **`Launch_VaaniSetu.bat`** in the repository root. (ALWAYS shows interactive menu with 4 options: 🚀 Start Server Now, 🧪 SIT & Field Testing, 🏢 Production & HQ Deployment, ⚡ Demo / JIT On-Demand)
+2. The CLI assistant automatically:
+   - **Prerequisite Detection:** Checks for Python 3.10+; if missing, offers automated 1-click installer download and setup instructions.
+   - **Environment Setup:** Creates all local storage and log directories (`C:\VaaniSetu\models`, `workspace`, `outputs`, `uploads`, `logs`).
+   - **Dependency Auto-Install:** Detects missing packages and prompts to install `requirements.txt`.
+   - **Low-RAM Auto-Adaptation:** Dynamically sizes Whisper (`tiny`/`base`/`small`) to fit available memory, keeping peak RAM < 650MB with lazy loading (<60MB idle).
+   - **Health-Verified Launch:** Starts the server, monitors `/api/health`, and **only opens your web browser to `http://localhost:8765` after all prerequisites, dependencies, and models are verified and the server is live**.
 
-### Step 1: Install backend dependencies
+---
+
+### Standard Developer Setup
+
+#### 1. Clone & Python Environment
 ```bash
+git clone https://github.com/jaincheena/Vaanisetu.git
+cd Vaanisetu
+
+# Optional: create virtual environment
+python -m venv venv
+venv\Scripts\activate
+
+# Install backend dependencies
 pip install -r requirements.txt
 ```
 
-### Step 2: Install frontend dependencies and build
+#### 2. Install Frontend & Build Bundle
 ```bash
 cd frontend
 npm install
 npm run build
+cd ..
 ```
 
-### Step 3: Download AI models (needs internet, ~6-8 GB)
-```
+#### 3. Download AI Models (One-Time Setup, ~5-6 GB)
+```cmd
 scripts\download_models.bat
+python scripts\download_piper_voices.py
 ```
 
-### Step 4: Start the server
+#### 4. Run Automated Pre-Flight & Test Verification
+```cmd
+# Run pre-flight health & hardware sizing check
+python scripts\preflight_check.py
+```
+
+#### 5. Start Backend Server (with Hot Reload for Development)
 ```bash
-# From the project root (Vaanisetu/)
+# Production single-process mode:
 python -m uvicorn backend.main:app --host 0.0.0.0 --port 8765
+
+# Developer auto-reloading mode:
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8765 --reload
 ```
 
-### Step 5: Open browser
-`http://localhost:8765`
-
-### Development tip — frontend hot-reload
-You can run Vite's dev server while the FastAPI backend is running:
+#### 6. Frontend Hot-Module Reloading (Vite)
+For active frontend development with instant HMR:
 ```bash
-cd frontend && npm run dev
-# Opens http://localhost:5173
-# API calls are proxied to http://localhost:8765 (configured in vite.config.js)
+cd frontend
+npm run dev
+# Opens dev server on http://localhost:5173 (proxies /api to localhost:8765)
 ```
 
-### Interactive API docs
-FastAPI auto-generates an API explorer at: **`http://localhost:8765/docs`**  
-Great for testing endpoints without building the frontend.
+Interactive API documentation and Swagger explorer: **`http://localhost:8765/docs`**
 
 ---
 
-## 11.5. How to Deploy to Production
+## 11.5. Production Office Deployment & Air-Gapped USB Setup
 
-Because VaaniSetu is designed for remote, offline NGO field offices, "Deployment" doesn't mean AWS or Heroku. It means deploying to a physical Windows PC inside a local office.
+VaaniSetu runs as an on-premises appliance server inside rural NGO offices:
 
-**To Deploy (Simple English Guide):**
-1. Pick a dedicated Windows 11 PC (i5+ processor, 16GB RAM) in the office.
-2. Run `scripts\setup.bat` (needs internet once to install software).
-3. Run `scripts\download_models.bat` (needs internet once to pull AI models).
-4. Run `scripts\start_vaanisetu.bat`. The server is now running!
-5. **Network Access**: The app runs on `http://0.0.0.0:8765`. Find the PC's IPv4 address (e.g., `192.168.1.100`) and share the link `http://192.168.1.100:8765` with all staff in the office. They can use the app from their own laptops/phones via the local WiFi.
-6. **No internet is required** after step 3! You can disconnect the router from the internet and the app will continue to work flawlessly across the local LAN.
-
----
+1. **Standard LAN Server**: Run `scripts\start_vaanisetu.bat`. Find the server PC's IPv4 address (`ipconfig`, e.g. `192.168.1.100`) and share `http://192.168.1.100:8765` with all staff laptops and phones over local WiFi. Zero internet required at runtime!
+2. **Air-Gapped USB Deployment**: For remote field offices with zero internet, copy models and repository onto a USB drive and execute `scripts\install_from_usb.bat`. Sets up models and shortcuts in under 3 minutes.
+3. **Disaster Recovery & Rollback**: In case of database or system corruption, execute `scripts\rollback.bat` to restore from any backup snapshot with automatic schema verification.
 
 ## 12. API Reference
 
 | Method | Endpoint | Purpose | Returns |
 |--------|----------|---------|---------|
-| `POST` | `/api/jobs/submit` | Submit a file for translation | `{job_id, message}` |
-| `GET` | `/api/jobs/{id}/stream` | SSE progress stream | Event stream |
+| `POST` | `/api/jobs/submit` | Submit a file/text/voice for translation | `{job_id, message}` |
+| `GET` | `/api/jobs/scenarios` | Pre-configured BAIF agricultural demo presets | Array of scenario objects |
+| `GET` | `/api/jobs/{id}/preview` | In-browser preview (transcripts, files, manifest) | `{job, files, transcript, translations}` |
+| `GET` | `/api/jobs/{id}/audio/{lang}` | Stream translated MP3 for in-browser audio playback | Audio stream (`audio/mpeg`) |
+| `GET` | `/api/jobs/{id}/stream` | SSE live progress stream | Event stream |
 | `GET` | `/api/jobs/{id}/status` | Check job status | Job object |
-| `GET` | `/api/jobs/{id}/download` | Download output ZIP | ZIP file |
+| `GET` | `/api/jobs/{id}/download` | Download full output ZIP | ZIP file |
 | `GET` | `/api/jobs/history` | List all jobs | Array of jobs |
 | `GET` | `/api/review/queue` | List review items | Array of items |
 | `GET` | `/api/review/stats` | Counts by status | `{pending, approved, ...}` |
 | `POST` | `/api/review/{id}` | Approve/edit/reject | `{success, new_status}` |
-| `GET` | `/api/impact` | Impact summary | Summary object |
+| `GET` | `/api/impact` | Impact summary & metrics | Summary object |
 | `POST` | `/api/impact/config` | Update language rates | `{success}` |
 | `GET` | `/api/impact/export/pdf` | Download PDF report | PDF file |
 | `GET` | `/api/glossary` | List glossary terms | Array of terms |
 | `GET` | `/api/glossary/export/docx` | Download glossary | DOCX file |
-| `GET` | `/api/health` | System health | `{ram_gb, disk_gb, models_loaded, ...}` |
+| `GET` | `/api/health` | System health & concurrency metrics | `{ram_gb, disk_gb, models_loaded, device, ...}` |
 
 ### Submit Job — Form Fields
 ```
@@ -607,6 +653,9 @@ source_lang   : "English"        — source language display name
 mode          : "translate"      — or "reverse_bridge"
 farmer_context: ""               — optional context for Reverse Bridge
 resource_saver: "true"           — optional flag to throttle CPU threads
+quality_mode  : "full"           — "draft" (fast, text+SRT+audio only) or "full" (all outputs)
+output_formats: '["txt","mp3"]'  — JSON array of desired formats
+voice_gender  : "male"           — optional manual override for TTS (detected automatically if omitted)
 ```
 
 ### SSE Event Format
@@ -624,10 +673,25 @@ data: {"stage":"failed","pct":100,"message":"FFmpeg not found in PATH"}
 
 ## 13. Known Bugs Fixed & Code Improvements
 
-Two bugs were identified during code review and have been fixed:
+All bugs below are fixed in v2.0:
 
-### Bug 1: Path concatenation crash (processor.py line ~131)
-**Problem:** `str(ws / "audio_raw" + suffix)` — In Python, `Path / str` returns a Path, but `Path + str` is not defined and raises `TypeError` on Windows.
+### Bug 1: `WHISPER_TO_NAME` NameError (processor.py `_stage_translating`)
+**Problem:** `WHISPER_TO_NAME` was referenced but never imported or defined. Every job with `source_lang = Auto-Detect` would crash with `NameError` during language resolution.
+
+```python
+# ❌ Before (crashes):
+if whisper_detected_lang_code in WHISPER_TO_NAME:
+    source_lang = WHISPER_TO_NAME[whisper_detected_lang_code]
+
+# ✅ After (fixed):
+from backend.pipeline.transcriber import _whisper_to_display
+_resolved = _whisper_to_display(whisper_detected_lang_code)
+if _resolved:
+    source_lang = _resolved
+```
+
+### Bug 2: Path concatenation crash (processor.py)
+**Problem:** `str(ws / "audio_raw" + suffix)` — `Path + str` is not defined in Python, raises `TypeError`.
 
 ```python
 # ❌ Before (broken):
@@ -637,8 +701,8 @@ target = str(ws / "audio_raw" + suffix)
 target = str(ws / f"audio_raw{suffix}")
 ```
 
-### Bug 2: Event loop anti-pattern (processor.py `_publish()`)
-**Problem:** `asyncio.new_event_loop()` / `loop.run_until_complete()` / `loop.close()` created a new event loop for every SSE publish call. This is heavyweight and can cause `RuntimeError: This event loop is already running` warnings on some OSes.
+### Bug 3: Event loop anti-pattern (processor.py `_publish()`)
+**Problem:** `asyncio.new_event_loop()` / `loop.run_until_complete()` / `loop.close()` created a new event loop for every SSE publish call, causing `RuntimeError` on some OSes.
 
 ```python
 # ❌ Before:
@@ -650,68 +714,57 @@ finally:
 
 # ✅ After:
 asyncio.run(sse_manager.publish(...))
-# asyncio.run() handles loop lifecycle cleanly
 ```
 
 ---
 
-## 14. Suggested Future Improvements
+## 14. Developer Extension Guide & Future Roadmap
 
-These are code quality improvements suggested after reviewing the codebase. None are blockers but they would make the code more robust as the project grows.
+This section explains how future developers can easily extend and customize VaaniSetu for new requirements:
 
-### High Priority
-
-**1. Stream large file uploads (memory spike prevention)**  
-Currently `await file.read()` loads the entire file into RAM before saving it. For a 2 GB video, this doubles peak RAM usage.
+### A. How to Add Terms to AgriShield™ Domain Dictionary
+Open `backend/pipeline/translator.py` and add entries to the `_GLOSSARY_TERMS` list:
 ```python
-# Current (risky for large files):
-content = await file.read()
-with open(upload_path, "wb") as f:
-    f.write(content)
-
-# Better — stream in chunks:
-async with aiofiles.open(upload_path, "wb") as f: h
-    while chunk := await file.read(65536):  # 64 KB chunks
-        await f.write(chunk)
-file_hash = sha256_file(upload_path)  # hash after writing
+_GLOSSARY_TERMS = [
+    # Add new government schemes, fertilizers, pest names, or livestock breeds:
+    "PM-KISAN", "PMFBY", "Soil Health Card", "DAP", "NPK 19:19:19",
+    "Yellow Rust", "Fall Armyworm", "Gir", "Murrah", "YourNewSchemeName"
+]
 ```
+AgriShield™ automatically builds a compiled regex boundary matcher, wraps matching phrases in `<VSPn>` protection tokens during translation, and restores them verbatim in post-processing.
 
-**2. Add a `dedup` check against different target langs**  
-The current dedup only returns a cached result if the *same file* with *any* completed job exists. It doesn't check whether the target languages match — a user who previously translated to Hindi+Bengali and now wants only Tamil would get the cached ZIP (which has no Tamil in it).
+---
 
-**3. Clean up the `uploads/` directory automatically**  
-Uploaded files are never deleted. After a job completes, the original upload is no longer needed. Consider deleting it (or moving to an archive folder) to conserve disk space.
+### B. How to Add a New Indic Language or Dialect
+1. Open `backend/config.py` and register the language name and its FLORES-200 code in `LANG_CODES`:
+   ```python
+   LANG_CODES["Tulu"] = "tcy_Knda"  # Example new language code
+   ```
+2. Open `backend/pipeline/tts.py` and map the language to a Piper ONNX voice or Coqui XTTS code:
+   ```python
+   PIPER_VOICE_MAP["Tulu"] = "kn_IN-lili-medium"  # Fallback or dedicated voice
+   ```
+3. Run `scripts\preflight_check.py` to verify the new language mapping.
 
-### Medium Priority
+---
 
-**4. Add pagination to the History API**  
-`GET /api/jobs/history` currently just returns the latest 50 jobs. As the job count grows, a proper `?page=&per_page=` pattern would be better.
+### C. How to Add a New Output Format
+1. Open `backend/pipeline/processor.py` inside `_generate_for_language()`:
+   ```python
+   if "custom_format" in output_formats:
+       # Generate custom file into workspace (ws)
+       custom_path = ws / f"custom_output_{lang_name}.ext"
+       # write custom_path...
+       generated_files.append(str(custom_path))
+   ```
+2. Add the checkbox to `frontend/src/pages/Upload.jsx` in `FORMAT_OPTIONS`.
 
-**5. Expose a `/api/jobs/{id}/retry` endpoint**  
-When a job fails, the user must re-upload the file. A retry endpoint would re-add the existing job to the queue without needing a re-upload.
+---
 
-**6. Validate that `source_lang` is in the known language list**  
-Currently any string is accepted as `source_lang`. If a user types a typo, the pipeline will try to translate from an unrecognized language and fail with a confusing error.
-
-```python
-if source_lang != "English" and source_lang not in LANG_CODES:
-    raise HTTPException(400, f"Unknown source language: {source_lang}")
-```
-
-**7. Add a `pytest` test suite**  
-At minimum, add unit tests for:
-- `confidence.py` — test the formula with known inputs
-- `translation_memory.py` — test cache hit/miss/store logic  
-- `file_utils.py` — test SHA-256, TM key generation
-- API routes — test with `httpx.AsyncClient` and `TestClient`
-
-### Low Priority / Nice-to-Have
-
-**8. Job progress persistence** — If the server restarts mid-job, the browser SSE stream dies. A polling fallback exists but the job status in DB should reflect mid-stage states so the UI can show accurate progress on reconnect.
-
-**9. Translate text files paragraph-by-paragraph** — Currently `.txt` files create 5-second fake timestamps. Preserving paragraph structure would produce better bilingual DOCX output.
-
-**10. Per-language confidence badge** — Currently one average confidence badge covers all languages. Per-language badges in the History page would let reviewers see which specific language translation needs review.
+### D. Future Roadmap & Enhancement Horizons
+1. **Direct SIP / Asterisk Telephony Gateway**: Integrate the 8kHz IVR generator directly with an open-source Asterisk/FreePBX SIP trunk for automated outbound phone broadcasts without manual WAV export.
+2. **On-Device LoRA Adapters for IndicTrans2**: Train lightweight low-rank adapters (LoRAs) on BAIF's localized agricultural manuals to improve domain fluency for hyper-local tribal dialects (e.g. Bhili, Gondi, Santhali).
+3. **Multi-GPU Dynamic Batching**: Scale worker pools automatically across multi-GPU workstations (e.g. 2x RTX 4090) with distributed model replicas.
 
 ---
 

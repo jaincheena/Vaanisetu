@@ -3,6 +3,7 @@ VaaniSetu — Translation Memory Service
 SQLite-backed cache keyed by SHA-256("src_lang|tgt_lang|" + text.strip().lower())
 """
 
+import math
 import logging
 from datetime import datetime
 from typing import Optional
@@ -105,8 +106,8 @@ def store_approved(
     source_text: str,
     translated_text: str,
 ) -> None:
-    """Store human-approved translation with confidence=0.92."""
-    store(src_lang, tgt_lang, source_text, translated_text, 0.92)
+    """Store human-approved translation with high confidence=0.99 (>98%)."""
+    store(src_lang, tgt_lang, source_text, translated_text, 0.99)
 
 
 def get_glossary(limit: int = 500) -> list[dict]:
@@ -117,7 +118,7 @@ def get_glossary(limit: int = 500) -> list[dict]:
     with get_db() as conn:
         rows = conn.execute(
             """
-            SELECT source_text, source_lang, target_lang, translated_text,
+            SELECT id, source_text, source_lang, target_lang, translated_text,
                    times_used, confidence
             FROM translation_memory
             WHERE times_used >= ? AND confidence >= ? AND flagged = 0
@@ -133,6 +134,7 @@ def get_glossary(limit: int = 500) -> list[dict]:
         key = (r["source_text"], r["source_lang"])
         if key not in glossary:
             glossary[key] = {
+                "id": r["id"],
                 "source_text": r["source_text"],
                 "source_lang": r["source_lang"],
                 "times_used":  r["times_used"],

@@ -125,14 +125,51 @@ def _fmt_srt_time(seconds: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
 
+def _wrap_caption_line(text: str, max_chars: int = 42) -> str:
+    """
+    Wrap caption text so no line exceeds max_chars characters.
+    Splits on word boundaries; preserves existing newlines.
+    TV-safe: max 42 chars/line, max 2 lines.
+    """
+    words = text.split()
+    lines = []
+    current = ""
+    for word in words:
+        if current and len(current) + 1 + len(word) > max_chars:
+            lines.append(current)
+            current = word
+            if len(lines) == 2:
+                # Cap at 2 lines — append remaining words to line 2
+                remaining = " ".join(words[words.index(word):])
+                lines[-1] = remaining[:max_chars * 2]  # hard truncate if extreme
+                break
+        else:
+            current = (current + " " + word).strip() if current else word
+    if current and len(lines) < 2:
+        lines.append(current)
+    return "\n".join(lines)
+
+
 def write_srt(segments: list[dict], lang_name: str, out_dir: Path) -> str:
     path = str(out_dir / f"subtitles_{lang_name}.srt")
     with open(path, "w", encoding="utf-8") as f:
-        for idx, seg in enumerate(segments, start=1):
-            start = _fmt_srt_time(seg.get("start", 0))
-            end   = _fmt_srt_time(seg.get("end",   0))
-            text  = seg.get("translated", "")
-            f.write(f"{idx}\n{start} --> {end}\n{text}\n\n")
+        idx = 1
+        for seg in segments:
+            text = seg.get("translated", "").strip()
+            if not text:
+                continue
+            start_s = float(seg.get("start", 0))
+            end_s   = float(seg.get("end",   0))
+            # Enforce minimum cue duration of 0.5 s
+            if end_s <= start_s:
+                end_s = start_s + 0.5
+            elif end_s - start_s < 0.5:
+                end_s = start_s + 0.5
+            start = _fmt_srt_time(start_s)
+            end   = _fmt_srt_time(end_s)
+            wrapped = _wrap_caption_line(text)
+            f.write(f"{idx}\n{start} --> {end}\n{wrapped}\n\n")
+            idx += 1
     return path
 
 
@@ -147,11 +184,22 @@ def write_vtt(segments: list[dict], lang_name: str, out_dir: Path) -> str:
     path = str(out_dir / f"subtitles_{lang_name}.vtt")
     with open(path, "w", encoding="utf-8") as f:
         f.write("WEBVTT\n\n")
-        for idx, seg in enumerate(segments, start=1):
-            start = _fmt_vtt_time(seg.get("start", 0))
-            end   = _fmt_vtt_time(seg.get("end",   0))
-            text  = seg.get("translated", "")
-            f.write(f"{idx}\n{start} --> {end}\n{text}\n\n")
+        idx = 1
+        for seg in segments:
+            text = seg.get("translated", "").strip()
+            if not text:
+                continue
+            start_s = float(seg.get("start", 0))
+            end_s   = float(seg.get("end",   0))
+            if end_s <= start_s:
+                end_s = start_s + 0.5
+            elif end_s - start_s < 0.5:
+                end_s = start_s + 0.5
+            start = _fmt_vtt_time(start_s)
+            end   = _fmt_vtt_time(end_s)
+            wrapped = _wrap_caption_line(text)
+            f.write(f"{idx}\n{start} --> {end}\n{wrapped}\n\n")
+            idx += 1
     return path
 
 
@@ -162,10 +210,18 @@ def write_tts_mp3(
     segments: list[dict],
     lang_name: str,
     out_dir: Path,
+    quality_mode: str = "full",
+    voice_gender: str = "female",
+    speaker_wav: Optional[str] = None,
 ) -> Optional[str]:
     from backend.pipeline.tts import generate_tts_for_segments
     mp3_path = str(out_dir / f"audio_{lang_name}.mp3")
-    result = generate_tts_for_segments(segments, lang_name, mp3_path)
+    result = generate_tts_for_segments(
+        segments, lang_name, mp3_path,
+        quality_mode=quality_mode,
+        voice_gender=voice_gender,
+        speaker_wav=speaker_wav,
+    )
     return result
 
 
@@ -210,6 +266,75 @@ def write_captioned_mp4(
     except Exception as e:
         logger.warning(f"Captioned MP4 generation failed: {e}")
         return None
+
+
+def write_advisory_video(
+    segments: list[dict],
+    lang_name: str,
+    audio_path: Optional[str],
+    out_dir: Path,
+) -> Optional[str]:
+    """Generate high-definition MP4 video card with translated audio for WhatsApp & video preview."""
+    if not audio_path or not os.path.exists(audio_path):
+        return None
+    import subprocess
+    from PIL import Image, ImageDraw
+    from backend.utils.ffmpeg import ffmpeg_executable
+
+    out_video = str(out_dir / f"video_advisory_{lang_name}.mp4")
+    card_img = str(out_dir / f"card_{lang_name}.png")
+
+    try:
+        # Create 1280x720 graphic advisory card
+        img = Image.new('RGB', (1280, 720), color=(18, 28, 24))
+        draw = ImageDraw.Draw(img)
+
+        # Header banner (BAIF Green)
+        draw.rectangle([(0, 0), (1280, 120)], fill=(27, 67, 50))
+        draw.rectangle([(0, 115), (1280, 120)], fill=(232, 146, 74))
+
+        # Title text
+        draw.text((60, 45), f"BAIF Agricultural Advisory — {lang_name}", fill=(255, 255, 255))
+
+        # Body text
+        full_text = " ".join([seg.get("translated", "") for seg in segments if seg.get("translated")])
+        if full_text:
+            lines = [full_text[i:i+60] for i in range(0, min(len(full_text), 420), 60)]
+            y = 180
+            for line in lines:
+                draw.text((80, y), line, fill=(230, 240, 235))
+                y += 44
+
+        # Bottom footer
+        draw.rectangle([(0, 640), (1280, 720)], fill=(12, 20, 16))
+        draw.text((60, 665), "Bharatiya Agro Industries Foundation (BAIF) · 100% Offline AI Localized", fill=(180, 200, 190))
+
+        # Save card image
+        img.save(card_img)
+
+        # Render video with audio and +faststart for immediate web streaming
+        cmd = [
+            ffmpeg_executable(), "-y",
+            "-loop", "1", "-i", card_img,
+            "-i", audio_path,
+            "-c:v", "libx264", "-tune", "stillimage",
+            "-c:a", "aac", "-b:a", "128k",
+            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            "-shortest",
+            out_video
+        ]
+        subprocess.run(cmd, capture_output=True, check=False)
+        if os.path.exists(out_video) and os.path.getsize(out_video) > 1000:
+            return out_video
+    except Exception as e:
+        logger.warning(f"Advisory video generation failed: {e}")
+    finally:
+        if os.path.exists(card_img):
+            try:
+                os.remove(card_img)
+            except Exception:
+                pass
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -288,22 +413,33 @@ def create_zip(
     job_meta: dict,
     zip_path: str,
 ) -> str:
+    valid_paths = set()
+    for fp in file_paths:
+        if fp and os.path.exists(fp):
+            valid_paths.add(str(fp))
+
+    output_extensions = {".mp4", ".mp3", ".srt", ".vtt", ".txt", ".docx", ".csv", ".wav"}
+    for item in out_dir.iterdir():
+        if item.is_file() and item.suffix.lower() in output_extensions:
+            if item.name not in ("audio.wav", "speaker_ref.wav", "audio_raw.wav") and not item.name.startswith("audio_raw"):
+                valid_paths.add(str(item))
+
     manifest = {
         "job_id":     job_id,
         "generated":  datetime.utcnow().isoformat(),
         "source_lang": job_meta.get("source_lang"),
         "target_langs": job_meta.get("target_langs", []),
-        "files": [os.path.basename(p) for p in file_paths if p and os.path.exists(p)],
+        "files": sorted([os.path.basename(p) for p in valid_paths]),
     }
+
     manifest_path = str(out_dir / "manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2, ensure_ascii=False)
 
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.write(manifest_path, "manifest.json")
-        for fp in file_paths:
-            if fp and os.path.exists(fp):
-                zf.write(fp, os.path.basename(fp))
+        for fp in sorted(valid_paths):
+            zf.write(fp, os.path.basename(fp))
 
-    logger.info(f"ZIP created: {zip_path}")
+    logger.info(f"ZIP created with {len(valid_paths)} output file(s): {zip_path}")
     return zip_path

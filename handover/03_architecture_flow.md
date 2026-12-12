@@ -4,15 +4,19 @@
 
 ```
 ┌─────────────────────────────────────────────────────┐
-│  LAYER 4: USER INTERFACE                            │
-│  React 18 + Vite · Runs in any office browser       │
+│  LAYER 4: USER INTERFACE (React 18 + Vite)          │
+│  In-Browser Result Studio · Live Audio Player       │
+│  WhatsApp & IVR Feature Phone Simulators            │
+│  1-Click Demo Presets · Direct Mic Voice Recorder   │
 │  5 Pages: Upload · History · Review · Impact · Glossary │
-│  Polls /api/health every 30s · SSE for live progress │
+│  Polls /api/health every 30s · SSE for live progress│
 └────────────────────┬────────────────────────────────┘
                      │ HTTP / SSE on port 8765
 ┌────────────────────▼────────────────────────────────┐
 │  API LAYER (FastAPI + JWT Authentication)           │
-│  REST endpoints + SSE stream (publish_threadsafe)   │
+│  REST endpoints + Live MP3 Audio Streaming          │
+│  In-Browser Preview Endpoint (/api/jobs/{id}/preview)│
+│  Demo Scenarios (/api/jobs/scenarios)               │
 │  Role-Based Access Control (Admin vs User)          │
 └────────────────────┬────────────────────────────────┘
                      │ Python function calls / Thread Pools
@@ -21,7 +25,9 @@
 │  RAM-Aware Job Queue · Concurrency Planner          │
 │  Model Replica Pools · Shared Locks (Whisper/TTS/IT2)│
 │  Pipelined Processor (Translate ↔ Generate Overlap) │
-│  FFmpeg 8.1.2 · Whisper · IndicTrans2 · Coqui XTTS  │
+│  FFmpeg · faster-Whisper (INT8 CTranslate2 + VAD)   │
+│  IndicTrans2 · AgriShield™ Domain Dictionary (120+) │
+│  Librosa Pitch Analysis → Piper TTS / Coqui XTTS / gTTS │
 │  Translation Memory · Confidence Scorer             │
 └────────────────────┬────────────────────────────────┘
                      │ SQLite WAL (30s timeout) · File I/O
@@ -29,7 +35,7 @@
 │  LAYER 1: DATA LAYER                                │
 │  SQLite WAL (4 tables) · C:\VaaniSetu\              │
 │  workspace/{job_id}/ · outputs/{job_id}.zip         │
-│  models/ (Whisper, IndicTrans2, Coqui XTTS)         │
+│  models/ (faster-Whisper, IndicTrans2, XTTS, Piper) │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -55,10 +61,11 @@ User uploads file
 [2] EXTRACTING ──── FFmpeg: audio normalization → 16 kHz mono WAV
        │            (OR DocumentParser: PDF / DOCX / CSV / TXT)
        ▼
-[3] TRANSCRIBING ── Whisper (with TRANSCRIBE_LOCK) → text segments
+[3] TRANSCRIBING ── faster-Whisper INT8 + Silero VAD (with TRANSCRIBE_LOCK) → text segments
        │            with timestamps + language detection code
        ▼
 [4 & 5] PIPELINED TRANSLATION & GENERATION (Overlapped)
+       │            Languages translate concurrently; English pivot cached once for all Indic→Indic targets
        │
        ├─► Language 1 Translation (IndicTrans2 / TM / Pivot)
        │     └─► [ThreadPool] Language 1 Generation (TTS, Dubbed MP4,
@@ -90,6 +97,23 @@ COMPLETE — distribution_clearance = cleared | pending_review
 
 ---
 
+## Draft vs Full Quality Mode
+
+| Output | ⚡ Draft Mode | 🎬 Full Quality Mode |
+|--------|-------------|--------------------|
+| Text (.txt) | ✅ | ✅ |
+| Subtitles (.srt, .vtt) | ✅ | ✅ |
+| TTS Audio (.mp3) | ✅ Piper (fast) + gTTS fallback | ✅ XTTS (high quality) + gTTS fallback |
+| Bilingual DOCX | ✅ | ✅ |
+| Dubbed MP4 | ❌ skipped | ✅ |
+| Captioned MP4 | ❌ skipped | ✅ |
+| IVR .wav | ❌ skipped | ✅ |
+| WhatsApp chunks | ❌ skipped | ✅ |
+| Translation beams | 2 (fast) | 4 (accurate) |
+| Typical speed (15-min video) | ~3-5 min | ~15-25 min |
+
+---
+
 ## Confidence Flow
 
 ![Confidence Gate Review UI](assets/confidence_gate_ui.png)
@@ -101,7 +125,7 @@ IndicTrans2 generates token scores
  mean(log_softmax(scores))
          │
          ▼
- exp( max( mean, -5.0 ) ) = confidence in [0, 1]
+ 1 / (1 + exp(-2.8 * (mean_log_prob + length_adj + 1.8)))
          │
     ┌────┴──────┬──────────┐
     │           │          │
