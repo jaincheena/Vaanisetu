@@ -119,11 +119,14 @@ def _run_inference(tokenizer, model, pending_texts: list[str], src_code: str, ta
     Caller owns exclusivity: holds replica from pool or holds TRANSLATE_LOCK.
     """
     import torch
+    from IndicTransToolkit import IndicProcessor
+    ip = IndicProcessor(inference=True)
 
-    formatted_texts = [
-        f"{src_code} {target_lang_code} {text}"
-        for text in pending_texts
-    ]
+    formatted_texts = ip.preprocess_batch(
+        pending_texts,
+        src_lang=src_code,
+        tgt_lang=target_lang_code
+    )
 
     inputs = tokenizer(
         formatted_texts,
@@ -162,8 +165,11 @@ def _run_inference(tokenizer, model, pending_texts: list[str], src_code: str, ta
     if hasattr(tokenizer, "_switch_to_input_mode"):
         tokenizer._switch_to_input_mode()
 
+    decoded = ip.postprocess_batch(
+    decoded,
+    lang=target_lang_code
+    )
     return decoded, outputs
-
 
 class TranslationUnavailableError(RuntimeError):
     """The translation model could not be loaded and no cache covers the text."""

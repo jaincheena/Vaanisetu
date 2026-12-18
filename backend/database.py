@@ -113,6 +113,7 @@ def init_db() -> None:
         _safe_add_column(conn, "jobs", "quality_mode",            "TEXT DEFAULT 'full'")
         _safe_add_column(conn, "jobs", "output_formats",          "TEXT")
         _safe_add_column(conn, "jobs", "media_duration_s",        "REAL")
+        _safe_add_column(conn, "jobs", "bypass_cache",            "INTEGER NOT NULL DEFAULT 0")
         _safe_add_column(conn, "translation_memory", "domain",    "TEXT DEFAULT 'agriculture'")
 
         _seed_impact_config(conn)

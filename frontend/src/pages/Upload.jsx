@@ -111,6 +111,7 @@ export default function Upload() {
   const [farmerCtx, setFarmerCtx] = useState('')
   const [resourceSaver, setResourceSaver] = useState(false)
   const [bypassCache, setBypassCache] = useState(false)
+  const [skipJobDedup, setSkipJobDedup] = useState(false)
   const [qualityMode, setQualityMode] = useState('draft') // Default to draft for fast responsiveness
   const [selectedFormats, setSelectedFormats] = useState(DEFAULT_FORMATS)
   const [showFormats, setShowFormats] = useState(false)
@@ -249,6 +250,7 @@ export default function Upload() {
     fd.append('farmer_context', farmerCtx)
     fd.append('resource_saver', resourceSaver)
     fd.append('bypass_cache', bypassCache)
+    fd.append('skip_job_dedup', skipJobDedup)
     fd.append('quality_mode', qualityMode)
     fd.append('output_formats', JSON.stringify(effectiveFormats))
 
@@ -792,10 +794,10 @@ export default function Upload() {
                   </div>
                   <div className="toggle-row" style={{ marginTop: 10 }}>
                     <div className="toggle-row-info">
-                      <strong>🔄 Force Re-run (Bypass Cache)</strong>
-                      <p>Ignore cached translations and re-run with latest Translation Memory corrections.</p>
+                      <strong>🔄 Force New Job</strong>
+                      <p>Create a new job even if this file has already been translated.</p>
                     </div>
-                    <Toggle checked={bypassCache} onChange={setBypassCache} />
+                    <Toggle checked={skipJobDedup} onChange={setSkipJobDedup} />
                   </div>
                 </div>
               </div>

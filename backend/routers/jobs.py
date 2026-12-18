@@ -41,6 +41,7 @@ async def submit_job(
     farmer_context: str = Form(""),
     resource_saver: bool = Form(False),
     bypass_cache: bool = Form(False),
+    skip_job_dedup: bool = Form(False),
     quality_mode: str = Form("full"),  # 'draft' | 'full'
     output_formats: str = Form(default=None),  # JSON array e.g. '["txt","srt","mp3"]'
     current_user: dict = Depends(get_current_user),
@@ -109,7 +110,7 @@ async def submit_job(
     file_hash = sha256_file(upload_path)
 
     # --- Smart Dedup: return cached ZIP only if target_langs match ---
-    if not bypass_cache:
+    if not skip_job_dedup:
         with get_db() as conn:
             existing = conn.execute(
                 "SELECT id, output_path, target_langs FROM jobs WHERE file_hash=? AND status='completed'",
@@ -138,12 +139,13 @@ async def submit_job(
             """
             INSERT INTO jobs
             (id, mode, submitter_id, filename, file_hash, file_size, input_type,
-             source_lang, target_langs, status, queued_at, farmer_context, quality_mode, output_formats)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+             source_lang, target_langs, status, queued_at, farmer_context, quality_mode, output_formats, bypass_cache)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)
             """,
             (job_id, mode, current_user["username"], file.filename, file_hash, file_size, input_type,
              source_lang, json.dumps(langs), now, farmer_context, quality_mode,
-             json.dumps(parsed_output_formats) if parsed_output_formats else None),
+             json.dumps(parsed_output_formats) if parsed_output_formats else None,
+             int(bypass_cache)),
         )
 
     await enqueue(job_id)
